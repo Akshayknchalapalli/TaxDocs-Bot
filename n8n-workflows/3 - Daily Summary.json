@@ -1,0 +1,214 @@
+{
+  "name": "TaxDocs 3 - Daily Summary",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 19 * * *"
+            }
+          ]
+        }
+      },
+      "id": "0119f045-cd70-474b-bc00-79bc84c998f8",
+      "name": "Every day 7 PM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "43015dcd-e2d1-43b7-8dd4-b076fd0981c1",
+      "name": "Run now (test)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== EDIT THESE VALUES (same values in all 3 workflows) =====\nreturn [{ json: {\n  firm_name: 'Your Firm Name & Associates',   // shown to clients in messages\n  ca_whatsapp: '91XXXXXXXXXX',                // CA's own WhatsApp for the daily summary (country code, no +)\n  sheet_id: 'PASTE_GOOGLE_SHEET_ID',          // from the Google Sheet URL: /d/<THIS PART>/edit\n  drive_root_folder_id: 'PASTE_DRIVE_FOLDER_ID', // from the Drive folder URL: /folders/<THIS PART>\n  wa_phone_number_id: 'PASTE_PHONE_NUMBER_ID',   // Meta app > WhatsApp > API Setup > Phone number ID\n  graph_version: 'v24.0',                     // use the version shown in Meta's API Setup page\n  fy: 'FY 2026-27',\n  reminder_every_days: 3,\n  max_reminders: 4,\n  template_language: 'en',\n} }];"
+      },
+      "id": "876c14df-b4dd-4bd0-91ea-320cb935b07a",
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.sheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Clients",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "3ccbe21b-7199-4260-8cc2-a4b22fa50b72",
+      "name": "Read Clients",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        440,
+        400
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.sheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Log",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "9e6796b7-6d09-4e09-9cc4-79901eef109d",
+      "name": "Read Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        660,
+        400
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const list = s => String(s || '').split(',').map(x => x.trim()).filter(Boolean);\nconst cfg = $('Config').first().json;\nconst clients = $('Read Clients').all().map(i => i.json).filter(c => c.client_id);\nconst logs = $('Read Log').all().map(i => i.json).filter(l => l.timestamp);\nconst day = d => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });\nconst today = day(new Date());\nconst receivedToday = logs.filter(l => day(l.timestamp) === today).length;\nconst active = clients.filter(c => String(c.status || '').toUpperCase() !== 'PAUSED');\nconst isDone = c => {\n  if (String(c.status || '').toUpperCase() === 'COMPLETE') return true;\n  const got = list(c.docs_received).map(x => x.toLowerCase());\n  const needed = list(c.docs_needed);\n  return needed.length > 0 && needed.every(d => got.includes(d.toLowerCase()));\n};\nconst complete = active.filter(isDone);\nconst open = active.filter(c => !isDone(c));\nconst toCall = open.filter(c => Number(c.reminders_sent || 0) >= cfg.max_reminders).map(c => String(c.name || c.client_id).trim());\nconst callText = toCall.length ? toCall.slice(0, 5).join(', ') + (toCall.length > 5 ? ` and ${toCall.length - 5} more` : '') : 'none';\nconst params = [cfg.firm_name, String(receivedToday), String(complete.length), String(open.length), callText];\nreturn [{ json: { payload: {\n  messaging_product: 'whatsapp', to: String(cfg.ca_whatsapp).replace(/\\D/g, ''), type: 'template',\n  template: { name: 'daily_summary', language: { code: cfg.template_language },\n    components: [{ type: 'body', parameters: params.map(t => ({ type: 'text', text: t })) }] },\n} } }];"
+      },
+      "id": "fcafe499-ad47-4e48-abdd-3f070db9dc27",
+      "name": "Build Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/{{ $('Config').first().json.graph_version }}/{{ $('Config').first().json.wa_phone_number_id }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "424635c1-ef3a-48d4-a19e-dfc54f611791",
+      "name": "Send Summary to CA",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        400
+      ],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every day 7 PM": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run now (test)": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Read Clients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Clients": {
+      "main": [
+        [
+          {
+            "node": "Read Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Log": {
+      "main": [
+        [
+          {
+            "node": "Build Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Summary": {
+      "main": [
+        [
+          {
+            "node": "Send Summary to CA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

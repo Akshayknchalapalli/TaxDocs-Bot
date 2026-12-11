@@ -1,0 +1,401 @@
+{
+  "name": "TaxDocs 1 - Requests and Reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 11 * * *"
+            }
+          ]
+        }
+      },
+      "id": "0413ba03-c146-4f75-9680-12fa3ff63b19",
+      "name": "Every day 11 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "9a6bc811-bac6-4816-80e2-c1768512c67e",
+      "name": "Run now (test)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== EDIT THESE VALUES (same values in all 3 workflows) =====\nreturn [{ json: {\n  firm_name: 'Your Firm Name & Associates',   // shown to clients in messages\n  ca_whatsapp: '91XXXXXXXXXX',                // CA's own WhatsApp for the daily summary (country code, no +)\n  sheet_id: 'PASTE_GOOGLE_SHEET_ID',          // from the Google Sheet URL: /d/<THIS PART>/edit\n  drive_root_folder_id: 'PASTE_DRIVE_FOLDER_ID', // from the Drive folder URL: /folders/<THIS PART>\n  wa_phone_number_id: 'PASTE_PHONE_NUMBER_ID',   // Meta app > WhatsApp > API Setup > Phone number ID\n  graph_version: 'v24.0',                     // use the version shown in Meta's API Setup page\n  fy: 'FY 2026-27',\n  reminder_every_days: 3,\n  max_reminders: 4,\n  template_language: 'en',\n} }];"
+      },
+      "id": "baa73fa4-879c-46b3-813b-98f45c73bc01",
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.sheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Clients",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "b6dc37f8-ad85-4d33-a4be-29d5da3a8fc4",
+      "name": "Read Clients (folders)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        460,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Config').first().json;\nreturn $input.all()\n  .filter(i => i.json.client_id && !String(i.json.folder_id || '').trim())\n  .map(i => ({ json: {\n    client_id: String(i.json.client_id),\n    folder_name: `${String(i.json.name || 'Client').trim()} (${i.json.client_id}) - ${cfg.fy}`.replace(/[\\\\/:*?\"<>|]/g, '-'),\n  } }));"
+      },
+      "id": "edbc90e7-965f-442f-b8c7-8d758e8ea0e6",
+      "name": "Clients Without Folder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "folder",
+        "name": "={{ $json.folder_name }}",
+        "driveId": {
+          "__rl": true,
+          "value": "My Drive",
+          "mode": "list",
+          "cachedResultName": "My Drive",
+          "cachedResultUrl": "https://drive.google.com/drive/my-drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.drive_root_folder_id }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "id": "b96ecf4a-1aa6-4587-910d-e1c2bd7ef4d7",
+      "name": "Create Client Folder",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        900,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const src = $('Clients Without Folder').all();\nreturn $input.all().map((it, i) => ({ json: { client_id: src[i].json.client_id, folder_id: it.json.id } }));"
+      },
+      "id": "02e55353-a10b-4b2a-b2e0-4379ee97456c",
+      "name": "Folder Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.sheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Clients",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "schema": [],
+          "matchingColumns": [
+            "client_id"
+          ]
+        },
+        "options": {}
+      },
+      "id": "72aa710c-6879-413e-81a6-50cfd3b90f63",
+      "name": "Save Folder IDs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1340,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.sheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Clients",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "8fd19e82-dd01-4f7e-ac82-8888f766d33c",
+      "name": "Read Clients",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        460,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const list = s => String(s || '').split(',').map(x => x.trim()).filter(Boolean);\nconst cfg = $('Config').first().json;\nconst now = new Date();\nconst out = [];\nfor (const item of $input.all()) {\n  const r = item.json;\n  if (!r.client_id || !r.phone) continue;\n  const status = String(r.status || 'NEW').trim().toUpperCase() || 'NEW';\n  if (status === 'COMPLETE' || status === 'PAUSED') continue;\n  const needed = list(r.docs_needed);\n  const got = list(r.docs_received).map(x => x.toLowerCase());\n  const pending = needed.filter(d => !got.includes(d.toLowerCase()));\n  if (pending.length === 0) continue;\n  const sent = Number(r.reminders_sent || 0);\n  let action = null;\n  if (status === 'NEW') action = 'request';\n  else if (status === 'REQUESTED') {\n    const last = r.last_contact ? new Date(r.last_contact) : null;\n    const days = last && !isNaN(last) ? (now - last) / 86400000 : 999;\n    if (days >= cfg.reminder_every_days - 0.1 && sent < cfg.max_reminders) action = 'reminder';\n  }\n  if (!action) continue;\n  const name = String(r.name || '').trim() || 'Sir/Madam';\n  const docsText = pending.join(', ');\n  const params = action === 'request' ? [name, cfg.firm_name, cfg.fy, docsText] : [name, cfg.firm_name, docsText];\n  out.push({ json: {\n    client_id: String(r.client_id),\n    reminders_sent: action === 'reminder' ? sent + 1 : 0,\n    payload: {\n      messaging_product: 'whatsapp',\n      to: String(r.phone).replace(/\\D/g, ''),\n      type: 'template',\n      template: {\n        name: action === 'request' ? 'doc_request' : 'doc_reminder',\n        language: { code: cfg.template_language },\n        components: [{ type: 'body', parameters: params.map(t => ({ type: 'text', text: String(t).replace(/\\s+/g, ' ').slice(0, 900) })) }],\n      },\n    },\n  } });\n}\nreturn out;"
+      },
+      "id": "36b110b5-7ab8-43f2-8917-a3ce96b21108",
+      "name": "Plan Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/{{ $('Config').first().json.graph_version }}/{{ $('Config').first().json.wa_phone_number_id }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "35bbffa5-e66f-473c-bd4f-d6c719ab8ad5",
+      "name": "Send WhatsApp Template",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        500
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const plans = $('Plan Messages').all();\nreturn $input.all().map((it, i) => {\n  const p = plans[i].json;\n  const ok = Array.isArray(it.json.messages) && it.json.messages.length > 0;\n  if (ok) return { json: { client_id: p.client_id, status: 'REQUESTED', last_contact: new Date().toISOString(), reminders_sent: p.reminders_sent, last_error: '' } };\n  return { json: { client_id: p.client_id, last_error: 'Send failed ' + new Date().toISOString() + ': ' + JSON.stringify(it.json.error || it.json).slice(0, 300) } };\n});"
+      },
+      "id": "ee5ccf29-d8ba-4059-a451-27ca72ab7929",
+      "name": "Status Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.sheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Clients",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "schema": [],
+          "matchingColumns": [
+            "client_id"
+          ]
+        },
+        "options": {}
+      },
+      "id": "8f2a4def-b8bd-4af8-aa39-e299c9b19a97",
+      "name": "Update Clients",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1340,
+        500
+      ]
+    }
+  ],
+  "connections": {
+    "Every day 11 AM": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run now (test)": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Read Clients (folders)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Read Clients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Clients (folders)": {
+      "main": [
+        [
+          {
+            "node": "Clients Without Folder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clients Without Folder": {
+      "main": [
+        [
+          {
+            "node": "Create Client Folder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Client Folder": {
+      "main": [
+        [
+          {
+            "node": "Folder Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Folder Row": {
+      "main": [
+        [
+          {
+            "node": "Save Folder IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Clients": {
+      "main": [
+        [
+          {
+            "node": "Plan Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Messages": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp Template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp Template": {
+      "main": [
+        [
+          {
+            "node": "Status Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status Row": {
+      "main": [
+        [
+          {
+            "node": "Update Clients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

@@ -1,0 +1,536 @@
+{
+  "name": "TaxDocs 2 - WhatsApp Inbox",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "taxdocs-wa",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "ad2a77ae-3e7c-4a51-8081-78fc4a493e20",
+      "name": "Meta Verify (GET)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "b481fcd2-df91-43ef-bd26-e17237ae93d5"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.query['hub.verify_token'] === 'CHANGE_ME_VERIFY_TOKEN' ? $json.query['hub.challenge'] : 'invalid verify token' }}",
+        "options": {}
+      },
+      "id": "497b7dd1-710a-4709-954b-04f3c5de0401",
+      "name": "Answer Meta",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "taxdocs-wa",
+        "options": {}
+      },
+      "id": "10f9ab05-dccf-4407-b302-82de3fa72fa9",
+      "name": "Incoming Message",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "d257d5be-9293-4403-9635-ed4c3777aa5f"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== EDIT THESE VALUES (same values in all 3 workflows) =====\nreturn [{ json: {\n  firm_name: 'Your Firm Name & Associates',   // shown to clients in messages\n  ca_whatsapp: '91XXXXXXXXXX',                // CA's own WhatsApp for the daily summary (country code, no +)\n  sheet_id: 'PASTE_GOOGLE_SHEET_ID',          // from the Google Sheet URL: /d/<THIS PART>/edit\n  drive_root_folder_id: 'PASTE_DRIVE_FOLDER_ID', // from the Drive folder URL: /folders/<THIS PART>\n  wa_phone_number_id: 'PASTE_PHONE_NUMBER_ID',   // Meta app > WhatsApp > API Setup > Phone number ID\n  graph_version: 'v24.0',                     // use the version shown in Meta's API Setup page\n  fy: 'FY 2026-27',\n  reminder_every_days: 3,\n  max_reminders: 4,\n  template_language: 'en',\n} }];"
+      },
+      "id": "cc0aac98-1eb2-414b-b0df-85d4ad14a51a",
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $('Incoming Message').first().json.body || {};\nfor (const e of body.entry || []) {\n  for (const c of e.changes || []) {\n    const v = c.value || {};\n    for (const m of v.messages || []) {\n      const o = { from: m.from, type: m.type, msg_id: m.id };\n      if (m.type === 'text') o.text = (m.text || {}).body || '';\n      if (m.type === 'image') { o.media_id = m.image.id; o.mime = m.image.mime_type; }\n      if (m.type === 'document') { o.media_id = m.document.id; o.mime = m.document.mime_type; o.filename = m.document.filename || ''; }\n      if (m.type === 'interactive' && m.interactive) {\n        const r = m.interactive.list_reply || m.interactive.button_reply || {};\n        o.reply_id = r.id || '';\n      }\n      return [{ json: o }];   // one message per run\n    }\n  }\n}\nreturn [];   // status updates (delivered/read) are ignored"
+      },
+      "id": "f77089ed-665f-4fac-8c14-71e63ac202c7",
+      "name": "Parse Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.sheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Clients",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "b98642c0-e4e6-44b9-ae04-17e02dfec29b",
+      "name": "Read Clients",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        660,
+        300
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const list = s => String(s || '').split(',').map(x => x.trim()).filter(Boolean);\nconst cfg = $('Config').first().json;\nconst m = $('Parse Message').first().json;\nconst last10 = s => String(s || '').replace(/\\D/g, '').slice(-10);\nconst rows = $input.all().map(i => i.json).filter(r => r.client_id);\nconst r = rows.find(x => last10(x.phone) === last10(m.from));\nconst to = m.from;\nconst text = b => ({ messaging_product: 'whatsapp', to, type: 'text', text: { body: b } });\n\nif (!r) {\n  return [{ json: { action: 'reply', payload: text(`Hello! This number is used by ${cfg.firm_name} to collect documents from clients. We could not find your number in our client list, so please contact the office directly.`) } }];\n}\nconst needed = list(r.docs_needed);\nconst got = list(r.docs_received);\nconst lower = got.map(x => x.toLowerCase());\nconst pending = needed.filter(d => !lower.includes(d.toLowerCase()));\nconst name = String(r.name || '').trim() || 'Sir/Madam';\nconst EXT = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic',\n  'application/vnd.ms-excel': 'xls', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',\n  'application/msword': 'doc', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx', 'text/csv': 'csv' };\n\n// 1) Client sent a photo or file -> ask which document it is\nif (m.media_id) {\n  const ext = EXT[String(m.mime || '').split(';')[0].trim()] || 'bin';\n  const rowsOut = pending.slice(0, 9).map(d => ({ id: `D|${m.media_id}|${needed.indexOf(d)}|${ext}`, title: d.slice(0, 24) }));\n  rowsOut.push({ id: `D|${m.media_id}|X|${ext}`, title: 'Other document' });\n  return [{ json: { action: 'reply', payload: { messaging_product: 'whatsapp', to, type: 'interactive', interactive: {\n    type: 'list', body: { text: `Thank you ${name}! Which document is this?` },\n    action: { button: 'Choose document', sections: [{ title: 'Documents', rows: rowsOut }] } } } } }];\n}\n\n// 2) Client picked the document type -> save the file\nif (m.reply_id && m.reply_id.startsWith('D|')) {\n  const [, media_id, idx, ext] = m.reply_id.split('|');\n  const doc = idx === 'X' ? 'Other document' : (needed[Number(idx)] || 'Other document');\n  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');\n  const file_name = `${doc} - ${String(r.name || r.client_id).trim()} - ${cfg.fy}${idx === 'X' ? ' - ' + stamp : ''}.${ext}`.replace(/[\\\\/:*?\"<>|]/g, '-');\n  return [{ json: { action: 'save', media_id, doc, needed, got, client_id: String(r.client_id), name: r.name || '', phone: to,\n    folder_id: String(r.folder_id || '').trim() || cfg.drive_root_folder_id, file_name } }];\n}\n\n// 3) Any other message -> tell them what is still pending\nconst msg = pending.length\n  ? `Hello ${name}, we still need: ${pending.join(', ')}. Please send each one here as a photo or PDF.`\n  : `Hello ${name}, we have received all your documents. Thank you! ${cfg.firm_name} will contact you if anything else is needed.`;\nreturn [{ json: { action: 'reply', payload: text(msg) } }];"
+      },
+      "id": "32a6817b-4b17-4b5c-a346-581f1c338b98",
+      "name": "Route Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "6e8ab8e3-3865-4c5c-bdbd-64a9bd22207a",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "save",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "30c34e45-1d3c-4ed0-acc2-f4491a561dae",
+      "name": "Is it a file to save?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://graph.facebook.com/{{ $('Config').first().json.graph_version }}/{{ $json.media_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "d3b621ed-af5f-4cbd-9029-0419cbdd5381",
+      "name": "Get File Link",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "id": "15391943-a33b-43ba-846a-56c5eadebaca",
+      "name": "Download File",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "name": "={{ $('Route Message').first().json.file_name }}",
+        "driveId": {
+          "__rl": true,
+          "value": "My Drive",
+          "mode": "list",
+          "cachedResultName": "My Drive",
+          "cachedResultUrl": "https://drive.google.com/drive/my-drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "={{ $('Route Message').first().json.folder_id }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "id": "7f782dfb-6109-4aa0-bf61-7549ef3ebd90",
+      "name": "Save to Google Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1760,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Config').first().json;\nconst s = $('Route Message').first().json;\nconst up = $input.first().json;\nconst got = [...s.got];\nif (s.doc !== 'Other document' && !got.map(x => x.toLowerCase()).includes(s.doc.toLowerCase())) got.push(s.doc);\nconst lower = got.map(x => x.toLowerCase());\nconst pending = s.needed.filter(d => !lower.includes(d.toLowerCase()));\nconst done = s.needed.length > 0 && pending.length === 0;\nconst now = new Date().toISOString();\nconst body = done\n  ? `Received: ${s.doc} ✅\\nAll your documents are complete. Thank you! - ${cfg.firm_name}`\n  : `Received: ${s.doc} ✅\\nStill pending: ${pending.join(', ')}`;\nreturn [{ json: {\n  row: { client_id: s.client_id, docs_received: got.join(', '), status: done ? 'COMPLETE' : 'REQUESTED', last_contact: now },\n  log: { timestamp: now, client_id: s.client_id, name: s.name, phone: s.phone, document: s.doc, file_link: up.id ? `https://drive.google.com/file/d/${up.id}/view` : '' },\n  payload: { messaging_product: 'whatsapp', to: s.phone, type: 'text', text: { body } },\n} }];"
+      },
+      "id": "30e5935e-fc06-4855-9232-13e26d8b16d6",
+      "name": "Record Receipt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(i => ({ json: i.json.row }));"
+      },
+      "id": "3ddf32b6-200a-4306-85af-7246a2b2e2eb",
+      "name": "Client Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.sheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Clients",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "schema": [],
+          "matchingColumns": [
+            "client_id"
+          ]
+        },
+        "options": {}
+      },
+      "id": "87930100-3a97-4cf6-bc46-b877b359b35b",
+      "name": "Update Clients",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2420,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(i => ({ json: i.json.log }));"
+      },
+      "id": "49c2fb3b-572b-4a73-b572-f99708fbb264",
+      "name": "Log Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.sheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "5dc859a1-052e-4600-a4fa-c4726ebfc1e8",
+      "name": "Add to Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2420,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/{{ $('Config').first().json.graph_version }}/{{ $('Config').first().json.wa_phone_number_id }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "eebadd50-be67-42e2-b7ee-86258722ed28",
+      "name": "Send Confirmation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        340
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/{{ $('Config').first().json.graph_version }}/{{ $('Config').first().json.wa_phone_number_id }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "d5626124-d109-45c3-bac8-851321b89c1a",
+      "name": "Send Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        420
+      ],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Meta Verify (GET)": {
+      "main": [
+        [
+          {
+            "node": "Answer Meta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Incoming Message": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Parse Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Message": {
+      "main": [
+        [
+          {
+            "node": "Read Clients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Clients": {
+      "main": [
+        [
+          {
+            "node": "Route Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Message": {
+      "main": [
+        [
+          {
+            "node": "Is it a file to save?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get File Link": {
+      "main": [
+        [
+          {
+            "node": "Download File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download File": {
+      "main": [
+        [
+          {
+            "node": "Save to Google Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to Google Drive": {
+      "main": [
+        [
+          {
+            "node": "Record Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Receipt": {
+      "main": [
+        [
+          {
+            "node": "Client Row",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Row",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Client Row": {
+      "main": [
+        [
+          {
+            "node": "Update Clients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Row": {
+      "main": [
+        [
+          {
+            "node": "Add to Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is it a file to save?": {
+      "main": [
+        [
+          {
+            "node": "Get File Link",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}
